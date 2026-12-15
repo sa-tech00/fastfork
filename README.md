@@ -1,71 +1,4 @@
-<<<<<<< HEAD
-# 🍴 FastFork
 
-A full-stack food ordering app built with **FastAPI**, **MongoDB**, and **React (Vite)**.
-
-FastFork covers the problems that come up most in full-stack interviews: live stock management, preventing overselling, idempotent payments, and API rate limiting.
-
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
-![MongoDB](https://img.shields.io/badge/MongoDB-47A248?logo=mongodb&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-yellow.svg)
-
----
-
-## Table of Contents
-
-- [Features](#-features)
-- [Tech Stack](#-tech-stack)
-- [Project Structure](#-project-structure)
-- [Getting Started](#-getting-started)
-- [API Reference](#-api-reference)
-- [Testing](#-testing)
-- [Key Design Decisions](#-key-design-decisions)
-- [Roadmap](#-roadmap)
-- [License](#-license)
-
----
-
-## ✨ Features
-
-- 📋 **Live menu** with real-time stock counts
-- 🛒 **Cart and ordering** with server-side total calculation
-- 🚫 **Out-of-stock handling**: sold-out items are disabled in the UI, and the API returns `409 Conflict` if stock runs out mid-order
-- ⚛️ **Atomic stock updates** using `find_one_and_update` with a `$gte` check, which prevents overselling under concurrent requests
-- ↩️ **Automatic rollback**: if one item in a multi-item order fails, stock already reserved for the others is restored
-- 💳 **Mock payment gateway** with a simulated 90% success rate
-- 🔁 **Idempotent payments** via the `Idempotency-Key` header, so retries never double-charge
-- 🔓 **Stock release on failed payment**
-- 🚦 **Rate limiting**: sliding window, 20 requests per 60 seconds per IP, returns `429` with `Retry-After`
-
----
-
-## 🧱 Tech Stack
-
-| Layer    | Technology                                |
-|----------|-------------------------------------------|
-| Backend  | FastAPI, Motor (async MongoDB), Pydantic  |
-| Database | MongoDB                                   |
-| Frontend | React 18, Vite                            |
-
----
-
-## 📁 Project Structure
-
-```
-fastfork/
-├── backend/
-│   ├── main.py            # Routes: menu, orders, payment
-│   ├── db.py              # MongoDB connection
-│   ├── rate_limiter.py    # Sliding-window rate limiter
-│   ├── seed.py            # Seeds menu items and indexes
-│   └── requirements.txt
-└── frontend/
-    ├── src/
-    │   ├── App.jsx        # Menu, cart, order, and payment UI
-    │   └── main.jsx
-    ├── index.html
 =======
 # 🍴 FastFork: MERN Food Ordering App
 
@@ -260,3 +193,4 @@ Errors return `{ "detail": "message" }`.
 ## License
 MIT
 >>>>>>> dee8023 (some minour chnages)
+
