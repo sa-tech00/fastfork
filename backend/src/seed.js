@@ -10,5 +10,6 @@ const MENU = [
 await db.collection("menu").deleteMany({});
 await db.collection("menu").insertMany(MENU);
 await db.collection("payments").createIndex({ idempotency_key: 1 }, { unique: true });
+await db.collection("orders").createIndex({ status: 1, payment_status: 1, created_at: 1 });
 console.log("Seeded menu and indexes");
 await client.close();

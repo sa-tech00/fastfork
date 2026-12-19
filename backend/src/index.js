@@ -5,6 +5,8 @@ import { db } from "./db.js";
 import { rateLimit } from "./rateLimiter.js";
 
 const app = express();
+// Behind a reverse proxy (Render, Nginx...) set TRUST_PROXY=1 so req.ip is the real client IP.
+app.set("trust proxy", Number(process.env.TRUST_PROXY || 0));
 app.use(cors({ origin: process.env.CORS_ORIGIN || "http://localhost:5173" }));
 app.use(express.json());
 
@@ -23,7 +25,7 @@ function toObjectId(value) {
   return new ObjectId(value);
 }
 
-// Validates the order body (the role Pydantic played in the FastAPI version).
+// Validates the order body.
 function parseOrder(body) {
   const items = body?.items;
   const address = body?.address;
@@ -51,8 +53,13 @@ async function restock(lines) {
   }
 }
 
-// Simulated payment gateway (90% success). Replace with Razorpay/Stripe in production.
-const fakeGatewayCharge = () => Math.random() < 0.9;
+// Simulated payment gateway (90% success). PAYMENT_FORCE=success|fail makes tests deterministic.
+// Replace with Razorpay/Stripe in production.
+const fakeGatewayCharge = () => {
+  if (process.env.PAYMENT_FORCE === "success") return true;
+  if (process.env.PAYMENT_FORCE === "fail") return false;
+  return Math.random() < 0.9;
+};
 
 // GET /menu
 app.get("/menu", rateLimit, async (req, res, next) => {
@@ -106,48 +113,88 @@ app.post("/orders/:orderId/pay", rateLimit, async (req, res, next) => {
   try {
     const key = req.get("idempotency-key");
     if (!key) throw new ApiError(422, "Missing Idempotency-Key header");
-
-    // Same key => same result, so retries never charge twice.
-    const prev = await db.collection("payments").findOne({ idempotency_key: key });
-    if (prev) return res.json({ status: prev.status, replayed: true });
-
     const oid = toObjectId(req.params.orderId);
-    const order = await db.collection("orders").findOne({ _id: oid });
-    if (!order) throw new ApiError(404, "Order not found");
-    if (order.payment_status === "PAID") throw new ApiError(409, "Already paid");
+    const payments = db.collection("payments");
+    const orders = db.collection("orders");
 
+    // 1. Claim the idempotency key. The unique index makes this atomic,
+    //    so two simultaneous requests with the same key cannot both continue.
+    try {
+      await payments.insertOne({
+        idempotency_key: key,
+        order_id: req.params.orderId,
+        status: "PROCESSING",
+        created_at: new Date(),
+      });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      const prev = await payments.findOne({ idempotency_key: key });
+      if (prev.order_id !== req.params.orderId) {
+        throw new ApiError(422, "Idempotency-Key was already used for a different order");
+      }
+      if (prev.status === "PROCESSING") {
+        throw new ApiError(409, "Payment is already being processed");
+      }
+      return res.json({ status: prev.status, replayed: true });
+    }
+
+    // 2. Atomically move the order PENDING -> PROCESSING.
+    //    Only a PLACED + PENDING order is payable, so failed, cancelled,
+    //    expired and already-paid orders are rejected here.
+    const order = await orders.findOneAndUpdate(
+      { _id: oid, status: "PLACED", payment_status: "PENDING" },
+      { $set: { payment_status: "PROCESSING" } },
+      { returnDocument: "after" }
+    );
+    if (!order) {
+      await payments.deleteOne({ idempotency_key: key }); // free the key
+      const exists = await orders.findOne({ _id: oid }, { projection: { _id: 1 } });
+      if (!exists) throw new ApiError(404, "Order not found");
+      throw new ApiError(409, "Order is not payable");
+    }
+
+    // 3. Charge, then settle the order exactly once.
     const ok = fakeGatewayCharge();
     const status = ok ? "SUCCESS" : "FAILED";
 
-    try {
-      await db.collection("payments").insertOne({
-        idempotency_key: key,
-        order_id: req.params.orderId,
-        amount: order.total,
-        status,
-      });
-    } catch (err) {
-      if (err.code === 11000) throw new ApiError(409, "Duplicate payment request");
-      throw err;
-    }
-
     if (ok) {
-      await db.collection("orders").updateOne(
+      await orders.updateOne(
         { _id: oid },
         { $set: { payment_status: "PAID", status: "CONFIRMED" } }
       );
     } else {
-      await restock(order.items); // payment failed, release the stock
-      await db.collection("orders").updateOne(
+      await restock(order.items); // payment failed, release the stock (once)
+      await orders.updateOne(
         { _id: oid },
         { $set: { payment_status: "FAILED", status: "CANCELLED" } }
       );
     }
+
+    await payments.updateOne(
+      { idempotency_key: key },
+      { $set: { status, amount: order.total, completed_at: new Date() } }
+    );
     res.json({ status, replayed: false });
   } catch (err) {
     next(err);
   }
 });
+
+// Release stock held by orders that were never paid.
+const ORDER_TTL_MS = (Number(process.env.ORDER_TTL_SECONDS) || 300) * 1000;
+
+async function expireUnpaidOrders() {
+  const cutoff = new Date(Date.now() - ORDER_TTL_MS);
+  while (true) {
+    const order = await db.collection("orders").findOneAndUpdate(
+      { status: "PLACED", payment_status: "PENDING", created_at: { $lt: cutoff } },
+      { $set: { status: "EXPIRED", payment_status: "EXPIRED" } },
+      { returnDocument: "after" }
+    );
+    if (!order) break;
+    await restock(order.items);
+  }
+}
 
 // Central error handler
 app.use((err, req, res, next) => {
@@ -159,3 +206,5 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 8000;
 app.listen(PORT, () => console.log(`FastFork API running on http://localhost:${PORT}`));
+
+setInterval(() => expireUnpaidOrders().catch(console.error), 30_000).unref();

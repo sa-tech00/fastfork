@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
-const ADDRESS = "Flat 4B, Bandra West, Mumbai";
 
 export default function App() {
   const [menu, setMenu] = useState([]);
@@ -10,6 +9,7 @@ export default function App() {
   const [payKey, setPayKey] = useState(null);
   const [msg, setMsg] = useState({ text: "", error: false });
   const [busy, setBusy] = useState(false);
+  const [address, setAddress] = useState("");
 
   const say = (text, error = false) => setMsg({ text, error });
 
@@ -40,13 +40,14 @@ export default function App() {
       .filter(([, qty]) => qty > 0)
       .map(([item_id, qty]) => ({ item_id, qty }));
     if (!items.length) return say("Your cart is empty", true);
+    if (address.trim().length < 5) return say("Enter a delivery address (at least 5 characters)", true);
 
     setBusy(true);
     try {
       const res = await fetch(`${API}/orders`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items, address: ADDRESS }),
+        body: JSON.stringify({ items, address }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -121,6 +122,14 @@ export default function App() {
           </div>
         );
       })}
+
+      <input
+        className="address"
+        placeholder="Delivery address"
+        value={address}
+        onChange={(e) => setAddress(e.target.value)}
+        disabled={!!order || busy}
+      />
 
       <div className="summary">Cart ({cartCount} items): ₹{cartTotal}</div>
 

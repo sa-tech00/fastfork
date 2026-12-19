@@ -1,6 +1,6 @@
 // Four rate-limiting algorithms. Each exposes check(key) -> { allowed, retryAfter }.
-const LIMIT = 20;   // max requests...
-const WINDOW = 60;  // ...per 60 seconds
+const LIMIT = Number(process.env.RATE_LIMIT_MAX) || 20; // max requests...
+const WINDOW = 60;                                       // ...per 60 seconds
 
 // 1. FIXED WINDOW: count requests per time slot.
 // Cheap, but allows up to 2x the limit around window edges.
@@ -24,6 +24,12 @@ class FixedWindowLimiter {
     this.state.set(key, [current, count + 1]);
     return { allowed: true };
   }
+  prune() {
+    const windowId = Math.floor(Date.now() / 1000 / this.window);
+    for (const [key, [current]] of this.state) {
+      if (current < windowId) this.state.delete(key);
+    }
+  }
 }
 
 // 2. SLIDING WINDOW LOG: store every timestamp in the window.
@@ -45,6 +51,12 @@ class SlidingWindowLogLimiter {
     this.hits.set(key, log);
     return { allowed: true };
   }
+  prune() {
+    const now = Date.now() / 1000;
+    for (const [key, log] of this.hits) {
+      if (log.length === 0 || log[log.length - 1] <= now - this.window) this.hits.delete(key);
+    }
+  }
 }
 
 // 3. TOKEN BUCKET: refills steadily and allows bursts up to capacity.
@@ -64,6 +76,12 @@ class TokenBucketLimiter {
     }
     this.state.set(key, { tokens: tokens - 1, last: now });
     return { allowed: true };
+  }
+  prune() {
+    const now = Date.now() / 1000;
+    for (const [key, s] of this.state) {
+      if (s.tokens + (now - s.last) * this.rate >= this.capacity) this.state.delete(key);
+    }
   }
 }
 
@@ -85,6 +103,12 @@ class LeakyBucketLimiter {
     this.state.set(key, { level: level + 1, last: now });
     return { allowed: true };
   }
+  prune() {
+    const now = Date.now() / 1000;
+    for (const [key, s] of this.state) {
+      if (s.level - (now - s.last) * this.leak <= 0) this.state.delete(key);
+    }
+  }
 }
 
 function makeLimiter(name) {
@@ -98,6 +122,8 @@ function makeLimiter(name) {
 }
 
 const limiter = makeLimiter(process.env.RATE_LIMIT_ALGO || "sliding_window");
+// Drop idle keys every minute so the Maps cannot grow forever.
+setInterval(() => limiter.prune(), 60_000).unref();
 
 // Express middleware: 429 with Retry-After when the limit is exceeded.
 export function rateLimit(req, res, next) {
